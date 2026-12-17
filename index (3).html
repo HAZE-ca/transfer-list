@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internal Transfer</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2433; --muted:#667085; --line:#d9dde3; --accent:#1f6feb; --err:#c0362c; --ok:#1a7f37; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .wrap { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:8px 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, select { width:100%; padding:11px; font-size:16px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--text); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  /* Compact product rows: one line per product */
+  .rowhead, .item { display:grid; grid-template-columns:24px 1fr 64px 64px 28px; gap:6px; align-items:center; }
+  .rowhead { font-size:12px; color:var(--muted); font-weight:600; padding:0 0 4px; position:sticky; top:0; background:var(--card); z-index:1; }
+  .item { margin-bottom:6px; }
+  .item input { padding:7px 8px; font-size:15px; border-radius:6px; }
+  .item input.cartons, .item input.singles { text-align:center; padding:7px 4px; }
+  .item .num { font-size:12px; color:var(--muted); text-align:right; }
+  .remove { border:none; background:none; color:var(--err); font-size:18px; line-height:1; cursor:pointer; padding:0; }
+  .count { font-size:13px; color:var(--muted); font-weight:400; }
+  .hint { font-size:12px; color:var(--muted); margin:2px 0 10px; }
+  .addrow { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+  button.add { padding:10px; font-size:15px; }
+  button.main, button.add { width:100%; padding:13px; font-size:16px; border-radius:8px; cursor:pointer; }
+  button.add { background:#fff; border:1px dashed var(--accent); color:var(--accent); }
+  button.main { background:var(--accent); color:#fff; border:none; font-weight:600; }
+  button.main:disabled { opacity:.6; }
+  .msg { padding:12px; border-radius:8px; margin-bottom:14px; display:none; }
+  .msg.err { display:block; background:#fdecea; color:var(--err); }
+  .msg.ok { display:block; background:#e8f5ec; color:var(--ok); }
+  .msg.info { display:block; background:#eef3fd; color:var(--accent); }
+  h2 { font-size:15px; margin:0 0 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Internal Transfer</h1>
+  <div id="msg" class="msg"></div>
+
+  <div class="card">
+    <h2>Transfer details</h2>
+    <label for="date">Date</label>
+    <input type="date" id="date">
+    <div class="grid2">
+      <div><label for="fromShop">From shop</label><select id="fromShop"><option value="">Loading...</option></select></div>
+      <div><label for="toShop">To shop</label><select id="toShop"><option value="">Loading...</option></select></div>
+    </div>
+    <label for="employee">Moved by</label>
+    <select id="employee"><option value="">Pick the From shop first</option></select>
+    <label for="reason">Reason</label>
+    <select id="reason"><option value="">Loading...</option></select>
+  </div>
+
+  <div class="card">
+    <h2>Products <span class="count" id="count"></span></h2>
+    <p class="hint">Press Enter to jump to the next box. Empty rows are skipped.</p>
+    <div class="rowhead"><span>#</span><span>Product</span><span style="text-align:center">Cartons</span><span style="text-align:center">Singles</span><span></span></div>
+    <div id="items"></div>
+    <div class="addrow">
+      <button class="add" type="button" onclick="addItem(true)">+ 1 row</button>
+      <button class="add" type="button" onclick="addRows(10)">+ 10 rows</button>
+    </div>
+  </div>
+
+  <button class="main" id="submitBtn" type="button" onclick="submitForm()">Submit transfer</button>
+</div>
+
+<script>
+  // ===== PASTE YOUR APPS SCRIPT WEB APP URL HERE =====
+  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyDNwbILw7YJsXhHpIelidXAmd2WF0VIgZAUt1M9KvTdf1RIuAONgbECXKJPegJ3Li_/exec';
+  // ===================================================
+
+  let config = null;
+
+  function today() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  function fill(sel, values, placeholder) {
+    sel.innerHTML = '';
+    if (placeholder) sel.add(new Option(placeholder, ''));
+    values.forEach(v => sel.add(new Option(v, v)));
+  }
+
+  function updateEmployees() {
+    const shop = document.getElementById('fromShop').value;
+    const staff = (config && config.staffByShop[shop]) || [];
+    fill(document.getElementById('employee'), staff, shop ? 'Select employee' : 'Pick the From shop first');
+  }
+
+  function addItem(focus) {
+    const box = document.getElementById('items');
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML =
+      '<span class="num"></span>' +
+      '<input type="text" class="product" placeholder="Product" autocomplete="off">' +
+      '<input type="number" class="cartons" min="0" step="1" inputmode="numeric" placeholder="0">' +
+      '<input type="number" class="singles" min="0" step="1" inputmode="numeric" placeholder="0">' +
+      '<button class="remove" type="button" title="Remove">&times;</button>';
+    div.querySelector('.remove').onclick = () => {
+      if (document.querySelectorAll('.item').length > 1) div.remove();
+      else div.querySelectorAll('input').forEach(i => i.value = '');
+      renumber();
+    };
+    div.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('keydown', onEnter);
+      inp.addEventListener('input', updateCount);
+    });
+    box.appendChild(div);
+    renumber();
+    if (focus) div.querySelector('.product').focus();
+    return div;
+  }
+
+  function addRows(n) {
+    let first = null;
+    for (let i = 0; i < n; i++) { const d = addItem(false); if (!first) first = d; }
+    first.querySelector('.product').focus();
+  }
+
+  // Enter moves to the next box; from Singles it goes to the next row (adding one if needed)
+  function onEnter(e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const inputs = [...document.querySelectorAll('.item input')];
+    const idx = inputs.indexOf(e.target);
+    if (idx === inputs.length - 1) addItem(true);
+    else inputs[idx + 1].focus();
+  }
+
+  function renumber() {
+    document.querySelectorAll('.item').forEach((el, i) => {
+      el.querySelector('.num').textContent = i + 1;
+    });
+    updateCount();
+  }
+
+  function updateCount() {
+    const n = [...document.querySelectorAll('.item .product')].filter(i => i.value.trim()).length;
+    document.getElementById('count').textContent = n ? '(' + n + ' entered)' : '';
+  }
+
+  function showMsg(text, type) {
+    const m = document.getElementById('msg');
+    m.textContent = text;
+    m.className = 'msg ' + type;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function loadConfig() {
+    if (SCRIPT_URL.indexOf('PASTE_') === 0) {
+      showMsg('Paste your Apps Script web app URL into SCRIPT_URL in index.html.', 'err');
+      return;
+    }
+    try {
+      const res = await fetch(SCRIPT_URL);
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error);
+      config = data.config;
+      fill(document.getElementById('fromShop'), config.shops, 'Select shop');
+      fill(document.getElementById('toShop'), config.shops, 'Select shop');
+      fill(document.getElementById('reason'), config.reasons);
+    } catch (err) {
+      showMsg('Could not load shops and staff: ' + err.message, 'err');
+    }
+  }
+
+  async function submitForm() {
+    const data = {
+      date: document.getElementById('date').value,
+      fromShop: document.getElementById('fromShop').value,
+      toShop: document.getElementById('toShop').value,
+      employee: document.getElementById('employee').value,
+      reason: document.getElementById('reason').value,
+      items: [...document.querySelectorAll('.item')].map(el => ({
+        product: el.querySelector('.product').value,
+        cartons: el.querySelector('.cartons').value,
+        singles: el.querySelector('.singles').value
+      }))
+    };
+
+    if (!data.date) return showMsg('Pick a date.', 'err');
+    if (!data.fromShop || !data.toShop) return showMsg('Pick both shops.', 'err');
+    if (data.fromShop === data.toShop) return showMsg('From and To shop must be different.', 'err');
+    if (!data.employee) return showMsg('Pick who moved the stock.', 'err');
+    const filled = data.items.filter(i => i.product.trim());
+    if (!filled.length) return showMsg('Add at least one product.', 'err');
+    const empty = filled.find(i => !(parseInt(i.cartons) > 0) && !(parseInt(i.singles) > 0));
+    if (empty) return showMsg('"' + empty.product + '" needs a carton or single quantity.', 'err');
+
+    const btn = document.getElementById('submitBtn');
+    btn.disabled = true; btn.textContent = 'Saving...';
+
+    try {
+      // text/plain avoids a CORS preflight, which Apps Script doesn't support
+      const res = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(data)
+      });
+      const out = await res.json();
+      if (!out.ok) throw new Error(out.error);
+      showMsg('Transfer saved: ' + out.count + ' product(s).', 'ok');
+      document.getElementById('items').innerHTML = '';
+      for (let i = 0; i < 5; i++) addItem(false);
+    } catch (err) {
+      showMsg(err.message || 'Something went wrong.', 'err');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Submit transfer';
+    }
+  }
+
+  document.getElementById('date').value = today();
+  document.getElementById('fromShop').addEventListener('change', updateEmployees);
+  for (let i = 0; i < 5; i++) addItem(false);
+  loadConfig();
+</script>
+</body>
+</html>
